@@ -1,0 +1,6 @@
+{
+  "name": "ProtoMesh",
+  "description": "2D component and enclosure image to 3D point cloud and manifold mesh workspace with topology inspection and GLB/STL/OBJ export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

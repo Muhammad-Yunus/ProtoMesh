@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: #0e0f13;
+    color: #f4f4f6;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle dark checkerboard pattern matching the 2D & 3D upload zones in the mockup */
+.bg-checkerboard {
+  background-color: #18191f;
+  background-image:
+    linear-gradient(45deg, #21222a 25%, transparent 25%),
+    linear-gradient(-45deg, #21222a 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #21222a 75%),
+    linear-gradient(-45deg, transparent 75%, #21222a 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+/* Studio radial viewport backdrop */
+.bg-viewport-studio {
+  background: radial-gradient(circle at 50% 47%, #303238 0%, #212227 42%, #131418 88%, #0e0f13 100%);
+}
+
+/* Custom slim dark scrollbars */
+.proto-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.proto-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.proto-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+.proto-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
