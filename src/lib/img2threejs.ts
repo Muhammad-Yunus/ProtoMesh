@@ -2403,12 +2403,37 @@ export function buildTechnicalDrawingMesh(
       coverBaseMesh.userData.partRole = 'top_cover';
       group.add(coverBaseMesh);
 
-      // Upper deck with real physical recessed pocket hole
+      // Upper deck with real physical recessed pocket hole (keep clear of adjacent top buttons/bosses)
       const deckShape = createCasingPlanShape(W * 0.99, D * 0.99, R, spec.bodyShape);
-      const recW = Math.min(W * 0.88, rec.widthMm * mmToUnit);
+      let recW = Math.min(W * 0.88, rec.widthMm * mmToUnit);
       const recD = Math.min(D * 0.84, rec.depthMm * mmToUnit);
-      const recX = Math.max(-W * 0.44 + recW / 2, Math.min(W * 0.44 - recW / 2, rec.offsetXMm * mmToUnit));
+      let recX = Math.max(-W * 0.44 + recW / 2, Math.min(W * 0.44 - recW / 2, rec.offsetXMm * mmToUnit));
       const recZ = Math.max(-D * 0.42 + recD / 2, Math.min(D * 0.42 - recD / 2, -rec.offsetZMm * mmToUnit));
+
+      const topFeatures = spec.protrusions.filter(
+        (p) => p.face === 'top' && (p.kind === 'button_cylinder' || p.kind === 'boss_pillar' || p.kind === 'button_rect'),
+      );
+      for (const tf of topFeatures) {
+        const fx = tf.offsetXMm * mmToUnit;
+        const fw = Math.max(0.04, tf.widthMm * mmToUnit) * 1.15;
+        if (Math.abs(fx) > W * 0.1) {
+          const recLeft = recX - recW / 2;
+          const recRight = recX + recW / 2;
+          const fLeft = fx - fw / 2;
+          const fRight = fx + fw / 2;
+          const gap = Math.max(0.04, W * 0.03);
+          if (fx > 0 && recRight > fLeft - gap) {
+            const availLeft = Math.max(W * 0.25, fLeft - gap - (-W * 0.44));
+            recW = Math.min(recW, availLeft);
+            recX = Math.min(recX, fLeft - gap - recW / 2);
+          } else if (fx < 0 && recLeft < fRight + gap) {
+            const availRight = Math.max(W * 0.25, W * 0.44 - (fRight + gap));
+            recW = Math.min(recW, availRight);
+            recX = Math.max(recX, fRight + gap + recW / 2);
+          }
+        }
+      }
+
       addCasingPlanHole(
         deckShape,
         recX,
@@ -2438,6 +2463,37 @@ export function buildTechnicalDrawingMesh(
       deckMesh.userData.partColorHex = spec.bodyColorHex;
       deckMesh.userData.partRole = 'top_cover';
       group.add(deckMesh);
+
+      if (spec.topCover.embossedLabel) {
+        const lbl = spec.topCover.embossedLabel;
+        const lw = Math.min(recW * 0.92, lbl.widthMm * mmToUnit);
+        const ld = Math.min(recD * 0.9, lbl.depthMm * mmToUnit);
+        const lh = Math.max(0.008, Math.min(0.035, lbl.heightMm * mmToUnit));
+        const lx = Math.abs(lbl.offsetXMm * mmToUnit - recX) > recW * 0.3 ? recX : lbl.offsetXMm * mmToUnit;
+        const lz = lbl.offsetZMm * mmToUnit;
+        const recDrop = Math.min(coverH * 0.35, rec.depthOffsetMm * mmToUnit * 0.75);
+
+        const plaqueGeo = new THREE.BoxGeometry(lw, lh, ld);
+        plaqueGeo.translate(lx, coverTopY - recDrop + lh * 0.5, lz);
+        const { map, bumpMap } = createEmbossedLabelTextures(lbl, spec.bodyColorHex);
+        const plaqueMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(map ? '#ffffff' : spec.bodyColorHex),
+          map,
+          bumpMap,
+          bumpScale: 0.018,
+          roughness: Math.max(0.25, (spec.roughness ?? 0.55) - 0.08),
+          metalness: spec.metalness ?? 0.05,
+        });
+
+        const plaqueMesh = new THREE.Mesh(plaqueGeo, plaqueMat);
+        plaqueMesh.name = 'Top_Cover_Embossed_Label';
+        plaqueMesh.castShadow = true;
+        plaqueMesh.receiveShadow = true;
+        plaqueMesh.userData.partColorHex = spec.bodyColorHex;
+        plaqueMesh.userData.preserveAccentColor = true;
+        plaqueMesh.userData.partRole = 'top_cover';
+        group.add(plaqueMesh);
+      }
     } else {
       const coverShape = createCasingPlanShape(W, D, R, spec.bodyShape);
       const coverGeo = new THREE.ExtrudeGeometry(coverShape, {
@@ -2459,38 +2515,36 @@ export function buildTechnicalDrawingMesh(
       coverMesh.userData.partColorHex = spec.bodyColorHex;
       coverMesh.userData.partRole = 'top_cover';
       group.add(coverMesh);
-    }
 
-    // Optional Embossed Text / Emblem Plaque on Top Cover
-    if (spec.topCover.embossedLabel) {
-      const lbl = spec.topCover.embossedLabel;
-      const lw = Math.min(W * 0.82, lbl.widthMm * mmToUnit);
-      const ld = Math.min(D * 0.78, lbl.depthMm * mmToUnit);
-      const lh = Math.max(0.008, Math.min(0.035, lbl.heightMm * mmToUnit));
-      const lx = lbl.offsetXMm * mmToUnit;
-      const lz = lbl.offsetZMm * mmToUnit;
-      const recDrop = rec ? Math.min(coverH * 0.35, rec.depthOffsetMm * mmToUnit * 0.75) : 0;
+      if (spec.topCover.embossedLabel) {
+        const lbl = spec.topCover.embossedLabel;
+        const lw = Math.min(W * 0.82, lbl.widthMm * mmToUnit);
+        const ld = Math.min(D * 0.78, lbl.depthMm * mmToUnit);
+        const lh = Math.max(0.008, Math.min(0.035, lbl.heightMm * mmToUnit));
+        const lx = lbl.offsetXMm * mmToUnit;
+        const lz = lbl.offsetZMm * mmToUnit;
 
-      const plaqueGeo = new THREE.BoxGeometry(lw, lh, ld);
-      plaqueGeo.translate(lx, coverTopY - recDrop + lh * 0.5, lz);
-      const { map, bumpMap } = createEmbossedLabelTextures(lbl, spec.bodyColorHex);
-      const plaqueMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(map ? '#ffffff' : spec.bodyColorHex),
-        map,
-        bumpMap,
-        bumpScale: 0.018,
-        roughness: Math.max(0.25, (spec.roughness ?? 0.55) - 0.08),
-        metalness: spec.metalness ?? 0.05,
-      });
+        const plaqueGeo = new THREE.BoxGeometry(lw, lh, ld);
+        plaqueGeo.translate(lx, coverTopY + lh * 0.5, lz);
+        const { map, bumpMap } = createEmbossedLabelTextures(lbl, spec.bodyColorHex);
+        const plaqueMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(map ? '#ffffff' : spec.bodyColorHex),
+          map,
+          bumpMap,
+          bumpScale: 0.018,
+          roughness: Math.max(0.25, (spec.roughness ?? 0.55) - 0.08),
+          metalness: spec.metalness ?? 0.05,
+        });
 
-      const plaqueMesh = new THREE.Mesh(plaqueGeo, plaqueMat);
-      plaqueMesh.name = 'Top_Cover_Embossed_Label';
-      plaqueMesh.castShadow = true;
-      plaqueMesh.receiveShadow = true;
-      plaqueMesh.userData.partColorHex = spec.bodyColorHex;
-      plaqueMesh.userData.preserveAccentColor = true;
-      plaqueMesh.userData.partRole = 'top_cover';
-      group.add(plaqueMesh);
+        const plaqueMesh = new THREE.Mesh(plaqueGeo, plaqueMat);
+        plaqueMesh.name = 'Top_Cover_Embossed_Label';
+        plaqueMesh.castShadow = true;
+        plaqueMesh.receiveShadow = true;
+        plaqueMesh.userData.partColorHex = spec.bodyColorHex;
+        plaqueMesh.userData.preserveAccentColor = true;
+        plaqueMesh.userData.partRole = 'top_cover';
+        group.add(plaqueMesh);
+      }
     }
   }
 
@@ -2605,8 +2659,8 @@ export function buildTechnicalDrawingMesh(
       const loopD = Math.max(0.1, p.depthMm * mmToUnit);
       const loopH = Math.max(0.04, p.heightMm * mmToUnit);
       const embed = Math.min(wallU * 0.65, loopW * 0.35);
-      const slotW = Math.max(0.02, (p.slotHoleWidthMm ?? p.widthMm * 0.48) * mmToUnit);
-      const slotD = Math.max(0.04, (p.slotHoleDepthMm ?? p.depthMm * 0.62) * mmToUnit);
+      const slotW = Math.min(loopW * 0.58, Math.max(0.02, (p.slotHoleWidthMm ?? p.widthMm * 0.45) * mmToUnit));
+      const slotD = Math.min(loopD * 0.72, Math.max(0.04, (p.slotHoleDepthMm ?? p.depthMm * 0.58) * mmToUnit));
       const loopBevel = Math.min(bevel * 0.6, loopH * 0.16);
 
       const isLeftRight = p.face === 'left' || p.face === 'right';
@@ -2675,13 +2729,16 @@ export function buildTechnicalDrawingMesh(
       const height = Math.max(0.02, p.heightMm * mmToUnit);
       const bx = p.offsetXMm * mmToUnit;
       const bz = p.offsetZMm * mmToUnit;
+      const sitsOnTopCover =
+        Boolean(spec.topCover?.enabled) && (p.partTarget === 'top_cover' || p.face === 'top');
+      const targetRole = sitsOnTopCover ? 'top_cover' : p.partTarget;
       const surfaceY =
         p.face === 'bottom'
           ? -height * 0.85
-          : (p.partTarget === 'top_cover' && spec.topCover?.enabled ? coverTopY : baseH) - 0.008;
+          : (sitsOnTopCover ? coverTopY : baseH) - 0.008;
 
       // Circular base collar ring so button seam reads cleanly in 3D
-      if (p.kind === 'button_cylinder') {
+      if (p.kind === 'button_cylinder' || (p.face === 'top' && sitsOnTopCover)) {
         const ringShape = new THREE.Shape();
         ringShape.absarc(0, 0, radius * 1.18, 0, Math.PI * 2, false);
         const hole = new THREE.Path();
@@ -2703,7 +2760,7 @@ export function buildTechnicalDrawingMesh(
         ringMesh.castShadow = true;
         ringMesh.receiveShadow = true;
         ringMesh.userData.partColorHex = spec.bodyColorHex;
-        ringMesh.userData.partRole = p.partTarget;
+        ringMesh.userData.partRole = targetRole;
         group.add(ringMesh);
       }
 
@@ -2727,7 +2784,7 @@ export function buildTechnicalDrawingMesh(
       btnMesh.castShadow = true;
       btnMesh.receiveShadow = true;
       btnMesh.userData.partColorHex = pColor;
-      btnMesh.userData.partRole = p.partTarget;
+      btnMesh.userData.partRole = targetRole;
       group.add(btnMesh);
       return;
     }

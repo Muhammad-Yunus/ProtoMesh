@@ -48,17 +48,25 @@ async function generateWithFallback(
   let lastErr: unknown = null;
 
   for (const model of modelsToTry) {
-    try {
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`Timeout calling ${model}`)), 14000),
-      );
-      const res = await Promise.race([
-        ai.models.generateContent({ model, contents, config }),
-        timeoutPromise,
-      ]);
-      return res;
-    } catch (err) {
-      lastErr = err;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`Timeout calling ${model}`)), 14000),
+        );
+        const res = await Promise.race([
+          ai.models.generateContent({ model, contents, config }),
+          timeoutPromise,
+        ]);
+        return res;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt === 0 && /429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+        break;
+      }
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('Gemini model call failed');
@@ -546,36 +554,42 @@ holeArrays: any repeated rows/grids of terminal, LED, or ventilation holes (or [
           hasDinRailChannel: { type: Type.BOOLEAN },
           topCover: {
             type: Type.OBJECT,
+            description: 'Include whenever a top cover, lid, or upper casing half is drawn.',
             properties: {
               enabled: { type: Type.BOOLEAN },
               heightMm: { type: Type.NUMBER },
               lipHeightMm: { type: Type.NUMBER },
               recessedPanel: {
                 type: Type.OBJECT,
+                description: 'Populate whenever the top view shows an inner framed rectangle, label recess, or depressed window pocket on the top cover.',
                 properties: {
                   widthMm: { type: Type.NUMBER },
                   depthMm: { type: Type.NUMBER },
                   depthOffsetMm: { type: Type.NUMBER },
-                  offsetXMm: { type: Type.NUMBER },
+                  offsetXMm: { type: Type.NUMBER, description: 'Horizontal center X in mm relative to body center (negative=left, positive=right).' },
                   offsetZMm: { type: Type.NUMBER },
                   cornerRadiusMm: { type: Type.NUMBER },
                 },
+                required: ['widthMm', 'depthMm', 'depthOffsetMm', 'offsetXMm', 'offsetZMm'],
               },
               embossedLabel: {
                 type: Type.OBJECT,
+                description: 'Populate whenever embossed/engraved text, serial codes, brand logo, or flag emblem appears on the top cover.',
                 properties: {
-                  lines: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  lines: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Exact text lines top-to-bottom as drawn on the cover. Do NOT duplicate or invent text for a flag/emblem graphic.' },
                   widthMm: { type: Type.NUMBER },
                   depthMm: { type: Type.NUMBER },
                   heightMm: { type: Type.NUMBER },
-                  offsetXMm: { type: Type.NUMBER },
+                  offsetXMm: { type: Type.NUMBER, description: 'Horizontal center X in mm relative to body center (negative=left, positive=right).' },
                   offsetZMm: { type: Type.NUMBER },
                   hasFlagOrEmblem: { type: Type.BOOLEAN },
                   emblemTopColorHex: { type: Type.STRING },
                   emblemBottomColorHex: { type: Type.STRING },
                 },
+                required: ['lines', 'widthMm', 'depthMm', 'heightMm', 'offsetXMm', 'offsetZMm', 'hasFlagOrEmblem'],
               },
             },
+            required: ['enabled', 'heightMm', 'lipHeightMm'],
           },
           bottomBase: {
             type: Type.OBJECT,
@@ -592,7 +606,11 @@ holeArrays: any repeated rows/grids of terminal, LED, or ventilation holes (or [
               type: Type.OBJECT,
               properties: {
                 name: { type: Type.STRING },
-                kind: { type: Type.STRING },
+                kind: {
+                  type: Type.STRING,
+                  description:
+                    'Use "strap_loop" for side slotted strap/lanyard loops, "mounting_ear" for flanged screw-hole mounting tabs, "button_cylinder" for round protruding buttons/actuators, "button_rect" for rectangular keys, "boss_pillar" for vertical cylindrical standoffs, "din_clip" for DIN rail clips.',
+                },
                 face: { type: Type.STRING },
                 partTarget: { type: Type.STRING },
                 widthMm: { type: Type.NUMBER },
@@ -764,17 +782,30 @@ holeArrays: any repeated rows/grids of terminal, LED, or ventilation holes (or [
           raw.topCover?.embossedLabel &&
           Array.isArray(raw.topCover.embossedLabel.lines) &&
           raw.topCover.embossedLabel.lines.length > 0
-            ? {
-                lines: raw.topCover.embossedLabel.lines.slice(0, 5).map((s) => String(s).slice(0, 32)),
-                widthMm: clampNum(raw.topCover.embossedLabel.widthMm, 4, width * 0.85, width * 0.4),
-                depthMm: clampNum(raw.topCover.embossedLabel.depthMm, 4, depth * 0.85, depth * 0.65),
-                heightMm: clampNum(raw.topCover.embossedLabel.heightMm, 0.2, 2.0, 0.55),
-                offsetXMm: clampNum(raw.topCover.embossedLabel.offsetXMm, -width * 0.4, width * 0.4, 0),
-                offsetZMm: clampNum(raw.topCover.embossedLabel.offsetZMm, -depth * 0.4, depth * 0.4, 0),
-                hasFlagOrEmblem: Boolean(raw.topCover.embossedLabel.hasFlagOrEmblem),
-                emblemTopColorHex: sanitizeHex(raw.topCover.embossedLabel.emblemTopColorHex, '#e11d1d'),
-                emblemBottomColorHex: sanitizeHex(raw.topCover.embossedLabel.emblemBottomColorHex, '#f8fafc'),
-              }
+            ? (() => {
+                const cleanedLines = raw.topCover.embossedLabel.lines
+                  .slice(0, 6)
+                  .map((s) => String(s).trim().slice(0, 32))
+                  .filter(Boolean);
+                const hasFlag = Boolean(raw.topCover.embossedLabel.hasFlagOrEmblem);
+                const dedupedLines =
+                  hasFlag &&
+                  cleanedLines.length >= 3 &&
+                  cleanedLines.slice(1).some((l) => l.toLowerCase() === cleanedLines[0].toLowerCase())
+                    ? cleanedLines.slice(1)
+                    : cleanedLines;
+                return {
+                  lines: dedupedLines.slice(0, 5),
+                  widthMm: clampNum(raw.topCover.embossedLabel.widthMm, 4, width * 0.85, width * 0.4),
+                  depthMm: clampNum(raw.topCover.embossedLabel.depthMm, 4, depth * 0.85, depth * 0.65),
+                  heightMm: clampNum(raw.topCover.embossedLabel.heightMm, 0.2, 2.0, 0.55),
+                  offsetXMm: clampNum(raw.topCover.embossedLabel.offsetXMm, -width * 0.4, width * 0.4, 0),
+                  offsetZMm: clampNum(raw.topCover.embossedLabel.offsetZMm, -depth * 0.4, depth * 0.4, 0),
+                  hasFlagOrEmblem: hasFlag,
+                  emblemTopColorHex: sanitizeHex(raw.topCover.embossedLabel.emblemTopColorHex, '#e11d1d'),
+                  emblemBottomColorHex: sanitizeHex(raw.topCover.embossedLabel.emblemBottomColorHex, '#f8fafc'),
+                };
+              })()
             : undefined,
       }
     : undefined;
@@ -791,31 +822,46 @@ holeArrays: any repeated rows/grids of terminal, LED, or ventilation holes (or [
   const validAllFaces = new Set(['top', 'bottom', 'left', 'right', 'front', 'back']);
 
   const protrusions = (Array.isArray(raw.protrusions) ? raw.protrusions.slice(0, 20) : []).map(
-    (p, idx) => ({
-      name: String(p.name || `Feature_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_'),
-      kind: (validProtoKinds.has(String(p.kind))
-        ? p.kind
-        : 'boss_pillar') as TechnicalDrawingSpec['protrusions'][number]['kind'],
-      face: (validAllFaces.has(String(p.face))
+    (p, idx) => {
+      const cleanName = String(p.name || `Feature_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const face = (validAllFaces.has(String(p.face))
         ? p.face
-        : 'top') as TechnicalDrawingSpec['protrusions'][number]['face'],
-      partTarget: (p.partTarget === 'top_cover' ? 'top_cover' : 'bottom_base') as
-        | 'top_cover'
-        | 'bottom_base',
-      widthMm: clampNum(p.widthMm, 1.0, width * 0.9, 6),
-      depthMm: clampNum(p.depthMm, 1.0, depth * 0.95, 6),
-      heightMm: clampNum(p.heightMm, 0.5, height * 1.5, 3),
-      offsetXMm: clampNum(p.offsetXMm, -width, width, 0),
-      offsetYMm: clampNum(p.offsetYMm, -height, height, 0),
-      offsetZMm: clampNum(p.offsetZMm, -depth, depth, 0),
-      slotHoleWidthMm:
-        p.slotHoleWidthMm !== undefined ? clampNum(p.slotHoleWidthMm, 0.5, width * 0.5, 2.0) : undefined,
-      slotHoleDepthMm:
-        p.slotHoleDepthMm !== undefined ? clampNum(p.slotHoleDepthMm, 0.5, depth * 0.85, 8.0) : undefined,
-      cornerRadiusMm:
-        p.cornerRadiusMm !== undefined ? clampNum(p.cornerRadiusMm, 0.3, 12, 1.5) : undefined,
-      colorHex: p.colorHex ? sanitizeHex(p.colorHex, bodyColorHex) : undefined,
-    }),
+        : 'top') as TechnicalDrawingSpec['protrusions'][number]['face'];
+      let kind = (validProtoKinds.has(String(p.kind))
+        ? p.kind
+        : 'boss_pillar') as TechnicalDrawingSpec['protrusions'][number]['kind'];
+
+      const isSideWall = face === 'left' || face === 'right' || face === 'front' || face === 'back';
+      if (isSideWall && /strap|loop|lanyard|slot/i.test(cleanName)) {
+        kind = 'strap_loop';
+      } else if (isSideWall && /ear|flange|lug|mount/i.test(cleanName)) {
+        kind = 'mounting_ear';
+      } else if (face === 'top' && kind === 'boss_pillar' && /button|btn|knob|switch|cap/i.test(cleanName)) {
+        kind = 'button_cylinder';
+      }
+
+      return {
+        name: cleanName,
+        kind,
+        face,
+        partTarget: (p.partTarget === 'top_cover' || (topCoverEnabled && face === 'top')
+          ? 'top_cover'
+          : 'bottom_base') as 'top_cover' | 'bottom_base',
+        widthMm: clampNum(p.widthMm, 1.0, width * 0.9, 6),
+        depthMm: clampNum(p.depthMm, 1.0, depth * 0.95, 6),
+        heightMm: clampNum(p.heightMm, 0.5, height * 1.5, 3),
+        offsetXMm: clampNum(p.offsetXMm, -width, width, 0),
+        offsetYMm: clampNum(p.offsetYMm, -height, height, 0),
+        offsetZMm: clampNum(p.offsetZMm, -depth, depth, 0),
+        slotHoleWidthMm:
+          p.slotHoleWidthMm !== undefined ? clampNum(p.slotHoleWidthMm, 0.5, width * 0.5, 2.0) : undefined,
+        slotHoleDepthMm:
+          p.slotHoleDepthMm !== undefined ? clampNum(p.slotHoleDepthMm, 0.5, depth * 0.85, 8.0) : undefined,
+        cornerRadiusMm:
+          p.cornerRadiusMm !== undefined ? clampNum(p.cornerRadiusMm, 0.3, 12, 1.5) : undefined,
+        colorHex: p.colorHex ? sanitizeHex(p.colorHex, bodyColorHex) : undefined,
+      };
+    },
   );
 
   const validCutShapes = new Set(['circle', 'rounded_rect', 'slot']);
